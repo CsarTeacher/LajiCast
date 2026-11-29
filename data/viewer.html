@@ -43,12 +43,26 @@
     let pc = null;
     let resourceUrl = '';
     let userStopped = false;
-    let retryCount = 0;
+    let reconnectSeconds = 2;
+    let streamPath = 'lajicast';
+    let webrtcPort = 8889;
     let retryTimer = 0;
 
+    const configReady = fetch('/lajicast-config.json', { cache: 'no-store' })
+      .then(response => {
+        if (!response.ok) throw new Error('No se pudo leer la configuración del centro');
+        return response.json();
+      })
+      .then(config => {
+        if (typeof config.streamPath === 'string') streamPath = config.streamPath;
+        if (Number.isInteger(config.webrtcPort)) webrtcPort = config.webrtcPort;
+        if (Number.isInteger(config.reconnectSeconds)) reconnectSeconds = config.reconnectSeconds;
+      })
+      .catch(error => { status.textContent = error.message; });
+
     function endpoint() {
-      const url = new URL('/lajicast/whep', location.href);
-      url.port = '8889';
+      const url = new URL(`/${encodeURIComponent(streamPath)}/whep`, location.href);
+      url.port = String(webrtcPort);
       url.searchParams.set('classroom', classroomInput.value.trim() || 'Aula sin nombre');
       return url;
     }
@@ -81,7 +95,8 @@
       connectButton.disabled = true;
       classroomInput.disabled = true;
       soundButton.disabled = false;
-      status.textContent = retryCount ? 'Recuperando la señal…' : 'Conectando con el centro…';
+      status.textContent = 'Conectando con el centro…';
+      await configReady;
       await closePeer();
       const peer = new RTCPeerConnection({ iceServers: [] });
       pc = peer;
@@ -91,7 +106,6 @@
       peer.onconnectionstatechange = () => {
         if (pc !== peer) return;
         if (peer.connectionState === 'connected') {
-          retryCount = 0;
           status.textContent = `Conectado · ${classroomInput.value.trim() || 'Aula sin nombre'}`;
         } else if (['failed', 'disconnected', 'closed'].includes(peer.connectionState) && !userStopped) {
           scheduleReconnect();
@@ -120,13 +134,12 @@
       if (userStopped) return;
       if (pc) pc.close();
       pc = null;
-      retryCount++;
-      const delay = Math.min(10000, 1000 * Math.pow(2, Math.min(retryCount - 1, 3)));
-      status.textContent = `Señal interrumpida. Reintentando en ${Math.ceil(delay / 1000)} s…`;
+      const delay = reconnectSeconds * 1000;
+      status.textContent = `Señal interrumpida. Reintentando en ${reconnectSeconds} s…`;
       retryTimer = setTimeout(connect, delay);
     }
 
-    connectButton.addEventListener('click', () => { retryCount = 0; connect(); });
+    connectButton.addEventListener('click', () => connect());
     soundButton.addEventListener('click', () => {
       video.muted = false;
       video.volume = 1;
